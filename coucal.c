@@ -115,7 +115,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #error "No hash method defined"
 #endif
 
-/** First stash capacity ; a stash half that full asks for a larger table. **/
+/** First stash capacity ; a stash half that full grows a table 1/8 full. **/
 #define STASH_SIZE 16
 
 /** Minimum value for lg_size. **/
@@ -937,8 +937,6 @@ static void coucal_expand_stash(coucal hashtable) {
                 (uint64_t) alloc_size);
     coucal_assert(hashtable, !"hashtable stash allocation error");
   }
-  memset(&hashtable->stash.items[prev_capacity], 0,
-         (capacity - prev_capacity) * sizeof(coucal_item));
   hashtable->stash.capacity = capacity;
 
   /* past the first block, the keys were likely chosen to collide */

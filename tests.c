@@ -1256,6 +1256,76 @@ static int coucal_test_colliding_keys(void) {
 #undef COLLIDE_KEYS
 }
 
+/* "l" keys differ only above the low 4 bits of both hashes, so they part at
+   a table of 8 slots per key ; "c" keys share both hashes, "f" keys never
+   collide */
+#define SPREAD_KEYS 1000
+#define STASH_KEYS 200
+static coucal_hashkeys spread_hash(coucal_opaque arg, coucal_key_const name) {
+  const char *const s = (const char *) name;
+  const coucal_hashkey id = (coucal_hashkey) atoi(s + 1);
+  coucal_hashkeys k;
+  (void) arg;
+  if (s[0] == 'l') {
+    k.hash1 = id * 16;
+    k.hash2 = id * 16 + 1;
+  } else if (s[0] == 'c') {
+    k.hash1 = 1;
+    k.hash2 = 2;
+  } else {
+    k.hash1 = id * 4;
+    k.hash2 = id * 4 + 3;
+  }
+  return k;
+}
+
+static coucal spread_new(size_t initial_size) {
+  coucal h = coucal_new(initial_size);
+
+  coucal_value_set_key_handler(h, NULL, NULL, spread_hash, NULL, NULL);
+  coucal_set_assert_handler(h, enum_del_log, NULL, NULL);
+  return h;
+}
+
+static int coucal_test_stash_bounds(void) {
+  coucal h = spread_new(0);
+  coucal f;
+  char key[16];
+  intptr_t value;
+  int i;
+
+  /* a stash of keys that a larger table separates must make it grow */
+  for (i = 0; i < SPREAD_KEYS; i++) {
+    snprintf(key, sizeof(key), "l%d", i);
+    CHECK(coucal_write(h, key, i + 1) != 0);
+  }
+  for (i = 0; i < SPREAD_KEYS; i++) {
+    snprintf(key, sizeof(key), "l%d", i);
+    CHECK(coucal_read(h, key, &value) && value == i + 1);
+  }
+  enum_del_stash_size = (size_t) -1;
+  coucal_delete(&h);
+  CHECK(!STATS_LOGGED || enum_del_stash_size < 8);
+
+  /* same table and pool, so the stash makes the whole difference */
+  h = spread_new(4096);
+  f = spread_new(4096);
+  for (i = 0; i < STASH_KEYS; i++) {
+    snprintf(key, sizeof(key), "c%04d", i);
+    CHECK(coucal_write(h, key, i + 1) != 0);
+    snprintf(key, sizeof(key), "f%04d", i);
+    CHECK(coucal_write(f, key, i + 1) != 0);
+  }
+  CHECK(coucal_memory_size(h) >=
+        coucal_memory_size(f) + (STASH_KEYS - 2) * sizeof(coucal_item));
+  coucal_delete(&h);
+  coucal_delete(&f);
+
+  return EXIT_SUCCESS;
+#undef STASH_KEYS
+#undef SPREAD_KEYS
+}
+
 int main(int argc, char **argv) {
   if (coucal_test_high_bytes() != EXIT_SUCCESS) {
     return EXIT_FAILURE;
@@ -1291,6 +1361,9 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   if (coucal_test_colliding_keys() != EXIT_SUCCESS) {
+    return EXIT_FAILURE;
+  }
+  if (coucal_test_stash_bounds() != EXIT_SUCCESS) {
     return EXIT_FAILURE;
   }
   if (argc == 2) {
