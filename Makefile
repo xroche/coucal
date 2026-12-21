@@ -92,6 +92,8 @@ sample: sample.o $(STATICLIB)
 
 check test: tests
 	./tests 100000
+	@printf '#include "coucal.c"\n#ifndef HTS_INTHASH_USES_SIPHASH\n#error the default hash is not SipHash\n#endif\n' | \
+	  $(CC) -fsyntax-only -I. -x c -
 ifeq ($(HASH_BACKEND),SIPHASH)
 	@a=$$(./tests --hash) && b=$$(./tests --hash) && \
 	  if [ "$$a" = "$$b" ]; then echo "hash key not random: $$a"; exit 1; fi

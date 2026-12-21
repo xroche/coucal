@@ -106,6 +106,14 @@ extern int __cdecl rand_s(unsigned int *value);
 #else
 #include <pthread.h>
 #include <time.h>
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) ||       \
+    defined(__OpenBSD__) || defined(__DragonFly__)
+#define COUCAL_HAVE_ARC4RANDOM
+#elif defined(__GLIBC__) &&                                                    \
+    (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 25))
+#include <sys/random.h>
+#define COUCAL_HAVE_GETRANDOM
+#endif
 #endif
 #else
 #error "No hash method defined"
@@ -458,8 +466,7 @@ static uint64_t sip_load64(const unsigned char *p, size_t n) {
   return m;
 }
 
-/* SipHash-2-4 of data under key, with a 64-bit (out[1] unset) or 128-bit
-   output. */
+/* Writes SipHash-2-4 of data to out[0], and to out[1] when wide. */
 static void siphash24(const uint64_t key[2], const unsigned char *data,
                       size_t size, int wide, uint64_t out[2]) {
   uint64_t v[4];
@@ -516,22 +523,34 @@ static void hash_key_random(uint64_t key[2]) {
   }
   key[0] = ((uint64_t) r[0] << 32) | r[1];
   key[1] = ((uint64_t) r[2] << 32) | r[3];
+#elif defined(COUCAL_HAVE_ARC4RANDOM)
+  arc4random_buf(key, 2 * sizeof(uint64_t));
 #else
-  FILE *const fp = fopen("/dev/urandom", "rb");
-  const int got = fp != NULL && fread(key, sizeof(uint64_t), 2, fp) == 2;
+  FILE *fp;
+  int got;
 
+#if defined(COUCAL_HAVE_GETRANDOM)
+  /* needs no file descriptor, so it works in a chroot or past EMFILE */
+  if (getrandom(key, 2 * sizeof(uint64_t), 0) ==
+      (ssize_t) (2 * sizeof(uint64_t))) {
+    return;
+  }
+#endif
+  fp = fopen("/dev/urandom", "rb");
+  got = fp != NULL && fread(key, sizeof(uint64_t), 2, fp) == 2;
   if (fp != NULL) {
     fclose(fp);
   }
-  /* A weak key beats failing when /dev/urandom is missing. */
+  /* A weak key beats refusing to hash, but it must not be silent. */
   if (!got) {
+    coucal_crit(NULL, "coucal: no random source, the hash key is guessable");
     key[0] = (uint64_t) time(NULL) ^ (uint64_t) (uintptr_t) key;
     key[1] = (uint64_t) clock() ^ (uint64_t) (uintptr_t) &got;
   }
 #endif
 }
 
-/* One key per process, because custom hash handlers hash without the table. */
+/* The key is per process, because custom hash handlers hash without the table. */
 static uint64_t hash_key[2];
 
 #ifdef _WIN32
@@ -634,7 +653,7 @@ coucal_hashkeys coucal_hash_data(const void *data_, size_t size) {
   MurmurHash3_x86_128(data, size, 42, &u.result);
 
 #if (COUCAL_HASH_SIZE == 32)
-  /* not result[1] ^ result[3], which is 0 for any key of 4 bytes or less */
+  /* result[1] stays alone, because result[1] ^ result[3] is 0 for short keys */
   u.result[0] ^= u.result[2];
 #endif
 

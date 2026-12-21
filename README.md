@@ -15,11 +15,11 @@ This allows an efficient generic hashtable implementation, with the following fe
 * one large memory chunk for table (and one for the key pool)
 * simple enumeration
 
+This library has been thoroughly tested, and is currently used by the [HTTrack](https://www.httrack.com/) project in production.
+
 ### Hash values
 
-Hash values and enumeration order change between runs, because the default hash uses a random key. With the MurmurHash backend and 32-bit hash keys, the second hash of a key of 4 bytes or less is no longer 0, so those values changed too.
-
-This library has been thoroughly tested, and is currently used by the [HTTrack](https://www.httrack.com/) project in production.
+Hash values and enumeration order change between runs, because the default hash uses a random key. With the MurmurHash backend and 32-bit hash keys, a key of 4 bytes or less gets a nonzero second hash.
 
 ## License
 

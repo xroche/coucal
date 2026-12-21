@@ -128,10 +128,10 @@ jobs:
         run: make all check
 
   # Build and test every non-default hash backend and the 64-bit key width.
-  # Only the default (now SipHash / 32-bit, covered by the `build` matrix above)
+  # Only the default (SipHash / 32-bit, covered by the `build` matrix above)
   # was ever compiled, so the FNV1, 64-bit and OpenSSL-MD5 configs had silently
   # rotted (they failed to build under -Werror). This leg keeps them honest.
-  # SIPHASH/32 is omitted here -- the build matrix already covers it.
+  # SIPHASH/32 is omitted, because the build matrix covers it.
   config-matrix:
     name: config (${{ matrix.backend }}, ${{ matrix.size }}-bit)
     runs-on: ubuntu-24.04

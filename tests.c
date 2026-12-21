@@ -878,7 +878,7 @@ static int coucal_test_siphash_vectors(void) {
   return EXIT_SUCCESS;
 }
 
-/* 32-byte keys that MurmurHash3 with seed 42 maps to one and the same hash. */
+/* MurmurHash3 with seed 42 maps all these 32-byte keys to one hash. */
 static const char *const murmur42_colliding[] = {
     "aaaaaslRaagEaadp4XLQ2cjkyx35H_vO", "aaaaajNvaajDaadp0-LmpEvuPt4oH_vO",
     "aaaaak8laaqmaadp_hE4ztOOW4IRH_vO", "aaaaaSeBaasJaadpTqw5qSd3zaRYH_vO",
@@ -919,7 +919,7 @@ static int coucal_test_chosen_collisions(void) {
           value == (intptr_t) i);
   }
 #if (defined(HTS_INTHASH_USES_MURMUR))
-  /* the fixture is real: every pair collides under the fixed hash */
+  /* every pair collides under the fixed hash, so the fixture is real */
   CHECK(same == MURMUR42_COLLIDING * (MURMUR42_COLLIDING - 1) / 2);
 #else
   CHECK(same == 0);
@@ -1434,7 +1434,7 @@ static int coucal_test_stash_bounds(void) {
 }
 
 int main(int argc, char **argv) {
-  /* "make check" runs this twice: a random key prints two different lines */
+  /* "make check" runs this twice and expects two different lines */
   if (argc == 2 && strcmp(argv[1], "--hash") == 0) {
     const coucal_hashkeys h = coucal_hash_string("coucal");
     printf("%lx %lx\n", (unsigned long) h.hash1, (unsigned long) h.hash2);
