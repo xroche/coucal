@@ -734,11 +734,11 @@ static const uint64_t kat_vectors[][2] = {
 #if (COUCAL_HASH_SIZE == 32)
 #define KAT_VECTORS
 static const uint64_t kat_vectors[][2] = {
-    {0x3aa5200cUL, 0x00000000UL}, {0xfd3673c3UL, 0x00000000UL},
-    {0x8ae9d282UL, 0x00000000UL}, {0x4389f567UL, 0x0601ed3cUL},
-    {0x779e50e4UL, 0xdd672d9cUL}, {0xde07a68fUL, 0xa24806bdUL},
-    {0x7de97cf6UL, 0xb3b5376fUL}, {0x64ecc591UL, 0x5af5e487UL},
-    {0x7f4b072fUL, 0xb4033332UL}, {0x0afda147UL, 0x0c0bb6d5UL}};
+    {0x3aa5200cUL, 0x95c80cbaUL}, {0xfd3673c3UL, 0xc8230812UL},
+    {0x8ae9d282UL, 0x3ad28e70UL}, {0x4389f567UL, 0x882f0366UL},
+    {0x779e50e4UL, 0x62b45013UL}, {0xde07a68fUL, 0xa725b5bdUL},
+    {0x7de97cf6UL, 0x872eed54UL}, {0x64ecc591UL, 0x029c3adcUL},
+    {0x7f4b072fUL, 0x755be581UL}, {0x0afda147UL, 0xb2f9883dUL}};
 #else
 #define KAT_VECTORS
 static const uint64_t kat_vectors[][2] = {
@@ -798,10 +798,17 @@ static int coucal_test_hash_vectors(void) {
   unsigned char buf[64];
   size_t i;
 
+#if (defined(HTS_INTHASH_USES_SIPHASH))
+  /* The key is random, so coucal_test_siphash_vectors() pins the function. */
+  const uint64_t zero_key[2] = {0, 0};
+
+  (void) verified;
+#else
   if (!verified) {
     fprintf(stderr, "WARNING: no known-answer vectors for this backend, hash "
                     "size or byte order: coucal_hash_data() is UNVERIFIED\n");
   }
+#endif
   for (i = 0; i < sizeof(buf); i++) {
     buf[i] = (unsigned char) (i * 37 + 11);
   }
@@ -817,7 +824,107 @@ static int coucal_test_hash_vectors(void) {
     /* the weakest claim still worth making without vectors */
     CHECK(coucal_hash_data(buf, kat_lengths[i]).hash1 == hashes.hash1);
     CHECK(hashes.hash1 != hashes.hash2);
+#if (defined(HTS_INTHASH_USES_SIPHASH))
+    CHECK(hashes.hash1 !=
+          coucal_hash_data_keyed(zero_key, buf, kat_lengths[i]).hash1);
+#endif
   }
+  return EXIT_SUCCESS;
+}
+
+/* SipHash-2-4 reference vectors: key 00..0f, message 00..len-1 */
+static const size_t sip_lengths[] = {0,  1,  7,  8,  15, 16,
+                                     17, 31, 32, 63, 64, 100};
+#if (COUCAL_HASH_SIZE == 32)
+static const uint64_t sip_vectors[][1] = {
+    {0x726fdb47dd0e0e31ULL}, {0x74f839c593dc67fdULL}, {0xab0200f58b01d137ULL},
+    {0x93f5f5799a932462ULL}, {0xa129ca6149be45e5ULL}, {0x3f2acc7f57c29bdbULL},
+    {0x699ae9f52cbe4794ULL}, {0x32d892fad841c342ULL}, {0x7127512f72f27cceULL},
+    {0x958a324ceb064572ULL}, {0xacd2c40b8502cad8ULL}, {0x096f3fec85c52a7eULL}};
+#else
+static const uint64_t sip_vectors[][2] = {
+    {0xe6a825ba047f81a3ULL, 0x930255c71472f66dULL},
+    {0x44af996bd8c187daULL, 0x45fc229b11597634ULL},
+    {0x53c1dbd8beebf1a1ULL, 0x3982f01fa64ab8c0ULL},
+    {0x61f55862baa9623bULL, 0xb49714f364e2830fULL},
+    {0x11a8b03399e99354ULL, 0xd9c3cf970fec087eULL},
+    {0xbb54b067caa4e26eULL, 0x77052385bf1533fdULL},
+    {0x98b88d73e8063d47ULL, 0x4077e47ac466c054ULL},
+    {0xfcfa233218b03929ULL, 0x353dc4524fde2317ULL},
+    {0x3efcea5eca56397cULL, 0x68eb4665559d3e36ULL},
+    {0x4a83502f77d15051ULL, 0x7cbd3f979a063e50ULL},
+    {0x3fcdd4c07d07af1eULL, 0x4ba75836384dad8cULL},
+    {0x3317be09d02d7339ULL, 0xd9e6e58f35c69782ULL}};
+#endif
+
+static int coucal_test_siphash_vectors(void) {
+  const uint64_t key[2] = {0x0706050403020100ULL, 0x0f0e0d0c0b0a0908ULL};
+  unsigned char buf[100];
+  size_t i;
+
+  for (i = 0; i < sizeof(buf); i++) {
+    buf[i] = (unsigned char) i;
+  }
+  for (i = 0; i < sizeof(sip_lengths) / sizeof(sip_lengths[0]); i++) {
+    const coucal_hashkeys h = coucal_hash_data_keyed(key, buf, sip_lengths[i]);
+#if (COUCAL_HASH_SIZE == 32)
+    CHECK(h.hash1 == (coucal_hashkey) sip_vectors[i][0]);
+    CHECK(h.hash2 == (coucal_hashkey) (sip_vectors[i][0] >> 32));
+#else
+    CHECK(h.hash1 == sip_vectors[i][0]);
+    CHECK(h.hash2 == sip_vectors[i][1]);
+#endif
+  }
+  return EXIT_SUCCESS;
+}
+
+/* MurmurHash3 with seed 42 maps all these 32-byte keys to one hash. */
+static const char *const murmur42_colliding[] = {
+    "aaaaaslRaagEaadp4XLQ2cjkyx35H_vO", "aaaaajNvaajDaadp0-LmpEvuPt4oH_vO",
+    "aaaaak8laaqmaadp_hE4ztOOW4IRH_vO", "aaaaaSeBaasJaadpTqw5qSd3zaRYH_vO",
+    "aaaaaf2saaAkaadplW1mgU_gNnshH_vO", "aaaaar0VaaIcaadpR3IzMF854ADJH_vO",
+    "aaaaaoRWaaMZaadpWVqcpXth21qwH_vO", "aaaaakwgaaNpaadp2kmXlkHZOao_H_vO",
+    "aaaaajjEaaZ6aadpyw3gvmW3wlrnH_vO", "aaaaadH8aa0Gaadpi1llfvuYE0aJH_vO",
+    "aaaaalkcaa00aadpcCZktGB0Ip9NH_vO", "aaaaajNvaa3xaadp0-LmPYLbpU04H_vO",
+    "aaaaacFkaa72aadplUNP4tlUI9uuH_vO", "aaaaasTfabjPaadp7BIJtzS2cMcsH_vO",
+    "aaaaacKKabnPaadpqgs6TBB8-vCGH_vO", "aaaaahkmabtaaadprd-Zf4nuVolbH_vO",
+    "aaaaaa9fabHIaadpOUCF_e2rzW9RH_vO", "aaaaaw1XabLGaadpl-WdO14kcadeH_vO",
+    "aaaaaXhGabPhaadpo1xMopKOTA7_H_vO", "aaaaah4pabYaaadpkOOVGbq91JcYH_vO",
+    "aaaaace3abYKaadpDUnN1MkHH4vLH_vO", "aaaaaED9ab0Vaadp9_GH-xNMgzBBH_vO",
+    "aaaaajyeab1laadpBIVYDVlF2DYQH_vO", "aaaaajNvab8iaadp0-LmeBWDW15kH_vO",
+    "aaaaacnwacavaadpLJM3mzzZbe-nH_vO", "aaaaaLr4acbLaadp2tVlLRRv4Y6vH_vO",
+    "aaaaazK1acq4aadpaXmFw0S6g4qgH_vO", "aaaaaoJSacrNaadpMis8xzHqHuk1H_vO",
+    "aaaaap-_acr3aadpajv9u2SaTXqMH_vO", "aaaaauCFaczFaadp0nHCjTCePrloH_vO",
+    "aaaaapkRacAtaadplxVoSbOepLOoH_vO", "aaaaateKacF3aadppSVDStwrWayDH_vO",
+};
+#define MURMUR42_COLLIDING                                                     \
+  (sizeof(murmur42_colliding) / sizeof(murmur42_colliding[0]))
+
+/* Keys chosen to collide under a fixed hash must not collide by default. */
+static int coucal_test_chosen_collisions(void) {
+  coucal h = coucal_new(0);
+  size_t i, j, same = 0;
+
+  for (i = 0; i < MURMUR42_COLLIDING; i++) {
+    const coucal_hashkeys a = coucal_hash_string(murmur42_colliding[i]);
+    for (j = 0; j < i; j++) {
+      const coucal_hashkeys b = coucal_hash_string(murmur42_colliding[j]);
+      same += a.hash1 == b.hash1 && a.hash2 == b.hash2;
+    }
+    CHECK(coucal_write(h, murmur42_colliding[i], (intptr_t) i) != 0);
+  }
+  for (i = 0; i < MURMUR42_COLLIDING; i++) {
+    intptr_t value;
+    CHECK(coucal_read(h, murmur42_colliding[i], &value) &&
+          value == (intptr_t) i);
+  }
+#if (defined(HTS_INTHASH_USES_MURMUR))
+  /* every pair collides under the fixed hash, so the fixture is real */
+  CHECK(same == MURMUR42_COLLIDING * (MURMUR42_COLLIDING - 1) / 2);
+#else
+  CHECK(same == 0);
+#endif
+  coucal_delete(&h);
   return EXIT_SUCCESS;
 }
 
@@ -1327,6 +1434,12 @@ static int coucal_test_stash_bounds(void) {
 }
 
 int main(int argc, char **argv) {
+  /* "make check" runs this twice and expects two different lines */
+  if (argc == 2 && strcmp(argv[1], "--hash") == 0) {
+    const coucal_hashkeys h = coucal_hash_string("coucal");
+    printf("%lx %lx\n", (unsigned long) h.hash1, (unsigned long) h.hash2);
+    return EXIT_SUCCESS;
+  }
   if (coucal_test_high_bytes() != EXIT_SUCCESS) {
     return EXIT_FAILURE;
   }
@@ -1349,6 +1462,12 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   if (coucal_test_hash_vectors() != EXIT_SUCCESS) {
+    return EXIT_FAILURE;
+  }
+  if (coucal_test_siphash_vectors() != EXIT_SUCCESS) {
+    return EXIT_FAILURE;
+  }
+  if (coucal_test_chosen_collisions() != EXIT_SUCCESS) {
     return EXIT_FAILURE;
   }
   if (coucal_test_oracle() != EXIT_SUCCESS) {

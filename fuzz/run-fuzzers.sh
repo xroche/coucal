@@ -13,7 +13,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 cflags=${CFLAGS:-"-O1 -g -fno-omit-frame-pointer"}
-cppflags="-D_REENTRANT -DHTS_INTHASH_USES_MURMUR -I."
+cppflags="-D_REENTRANT -DHTS_INTHASH_USES_SIPHASH -I."
 san="-fsanitize=address,undefined,fuzzer"
 
 echo "building coucal_fuzz with ${CC} ..."

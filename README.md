@@ -7,7 +7,7 @@ coucal
 
 > [Wikipedia] A coucal is one of about 30 species of birds in the cuckoo family. All of them belong in the subfamily Centropodinae and the genus Centropus. Unlike many Old World cuckoos, coucals are not brood parasites.
 
-This is an implementation of the cuckoo hashing algorithm ([paper](https://web.archive.org/web/20180219194838/www.it-c.dk/people/pagh/papers/cuckoo-jour.pdf) by Rasmus Pagh and Flemming Friche Rodler) with a stash area ([paper](https://web.archive.org/web/20160325171418/research.microsoft.com/pubs/73856/stash-full.9-30.pdf) by Adam Kirsch, Michael Mitzenmacher and Udi Wieder), using by default the [`MurmurHash`](https://en.wikipedia.org/wiki/MurmurHash) hash function (by Austin Appleby).
+This is an implementation of the cuckoo hashing algorithm ([paper](https://web.archive.org/web/20180219194838/www.it-c.dk/people/pagh/papers/cuckoo-jour.pdf) by Rasmus Pagh and Flemming Friche Rodler) with a stash area ([paper](https://web.archive.org/web/20160325171418/research.microsoft.com/pubs/73856/stash-full.9-30.pdf) by Adam Kirsch, Michael Mitzenmacher and Udi Wieder), using by default the [SipHash](https://en.wikipedia.org/wiki/SipHash) hash function (by Jean-Philippe Aumasson and Daniel J. Bernstein), with a random key drawn once per process.
 
 This allows an efficient generic hashtable implementation, with the following features:
 * constant time (Θ(1)) lookup, delete or replace, except for keys sharing both hashes, which go to a stash scanned linearly
@@ -16,6 +16,10 @@ This allows an efficient generic hashtable implementation, with the following fe
 * simple enumeration
 
 This library has been thoroughly tested, and is currently used by the [HTTrack](https://www.httrack.com/) project in production.
+
+### Hash values
+
+Hash values and enumeration order change between runs, because the default hash uses a random key. With the MurmurHash backend and 32-bit hash keys, a key of 4 bytes or less gets a nonzero second hash.
 
 ## License
 
