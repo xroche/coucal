@@ -17,9 +17,7 @@ This allows an efficient generic hashtable implementation, with the following fe
 
 ### Hash values
 
-The hash values are not stable between runs. The random key stops a hostile input from picking keys that collide, so hash values, and the order in which an enumeration returns items, change from one process to the next. `coucal_hash_data_keyed()` gives reproducible values for a fixed key.
-
-The MurmurHash backend (`HTS_INTHASH_USES_MURMUR`) also changed: with 32-bit hash keys, its second hash was 0 for every key of 4 bytes or less, so those keys all collided on one slot. That hash is now different for every key.
+Hash values and enumeration order change between runs, because the default hash uses a random key. With the MurmurHash backend and 32-bit hash keys, the second hash of a key of 4 bytes or less is no longer 0, so those values changed too.
 
 This library has been thoroughly tested, and is currently used by the [HTTrack](https://www.httrack.com/) project in production.
 

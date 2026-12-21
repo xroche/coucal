@@ -799,7 +799,7 @@ static int coucal_test_hash_vectors(void) {
   size_t i;
 
 #if (defined(HTS_INTHASH_USES_SIPHASH))
-  /* random key: coucal_test_siphash_vectors() pins the function instead */
+  /* The key is random, so coucal_test_siphash_vectors() pins the function. */
   const uint64_t zero_key[2] = {0, 0};
 
   (void) verified;
@@ -833,13 +833,14 @@ static int coucal_test_hash_vectors(void) {
 }
 
 /* SipHash-2-4 reference vectors: key 00..0f, message 00..len-1 */
-static const size_t sip_lengths[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 63};
+static const size_t sip_lengths[] = {0,  1,  7,  8,  15, 16,
+                                     17, 31, 32, 63, 64, 100};
 #if (COUCAL_HASH_SIZE == 32)
 static const uint64_t sip_vectors[][1] = {
     {0x726fdb47dd0e0e31ULL}, {0x74f839c593dc67fdULL}, {0xab0200f58b01d137ULL},
     {0x93f5f5799a932462ULL}, {0xa129ca6149be45e5ULL}, {0x3f2acc7f57c29bdbULL},
     {0x699ae9f52cbe4794ULL}, {0x32d892fad841c342ULL}, {0x7127512f72f27cceULL},
-    {0x958a324ceb064572ULL}};
+    {0x958a324ceb064572ULL}, {0xacd2c40b8502cad8ULL}, {0x096f3fec85c52a7eULL}};
 #else
 static const uint64_t sip_vectors[][2] = {
     {0xe6a825ba047f81a3ULL, 0x930255c71472f66dULL},
@@ -851,12 +852,14 @@ static const uint64_t sip_vectors[][2] = {
     {0x98b88d73e8063d47ULL, 0x4077e47ac466c054ULL},
     {0xfcfa233218b03929ULL, 0x353dc4524fde2317ULL},
     {0x3efcea5eca56397cULL, 0x68eb4665559d3e36ULL},
-    {0x4a83502f77d15051ULL, 0x7cbd3f979a063e50ULL}};
+    {0x4a83502f77d15051ULL, 0x7cbd3f979a063e50ULL},
+    {0x3fcdd4c07d07af1eULL, 0x4ba75836384dad8cULL},
+    {0x3317be09d02d7339ULL, 0xd9e6e58f35c69782ULL}};
 #endif
 
 static int coucal_test_siphash_vectors(void) {
   const uint64_t key[2] = {0x0706050403020100ULL, 0x0f0e0d0c0b0a0908ULL};
-  unsigned char buf[64];
+  unsigned char buf[100];
   size_t i;
 
   for (i = 0; i < sizeof(buf); i++) {

@@ -62,7 +62,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
      !defined(HTS_INTHASH_USES_OPENSSL_MD5) &&                                 \
      !defined(HTS_INTHASH_USES_MURMUR) && !defined(HTS_INTHASH_USES_FNV1) &&   \
      !defined(HTS_INTHASH_USES_SIPHASH))
-/* keyed with a random key, so keys cannot be chosen to collide */
+/* A random key stops inputs chosen to collide. */
 #define HTS_INTHASH_USES_SIPHASH 1
 #endif
 
@@ -101,10 +101,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #elif (defined(HTS_INTHASH_USES_SIPHASH))
 #ifdef _WIN32
 #include <windows.h>
-/* declared by <stdlib.h> only under _CRT_RAND_S */
+/* <stdlib.h> declares rand_s() only under _CRT_RAND_S. */
 extern int __cdecl rand_s(unsigned int *value);
 #else
-#include <sched.h>
+#include <pthread.h>
 #include <time.h>
 #endif
 #else
@@ -523,7 +523,7 @@ static void hash_key_random(uint64_t key[2]) {
   if (fp != NULL) {
     fclose(fp);
   }
-  /* weak, but a missing /dev/urandom must not stop the table working */
+  /* A weak key beats failing when /dev/urandom is missing. */
   if (!got) {
     key[0] = (uint64_t) time(NULL) ^ (uint64_t) (uintptr_t) key;
     key[1] = (uint64_t) clock() ^ (uint64_t) (uintptr_t) &got;
@@ -531,66 +531,37 @@ static void hash_key_random(uint64_t key[2]) {
 #endif
 }
 
-/* One key for the process, so that a custom hash handler and a
-   coucal_fetch_value_hashes() caller hash like the table does. */
+/* One key per process, because custom hash handlers hash without the table. */
 static uint64_t hash_key[2];
 
-/* hash_key_state: 0 unset, 1 being drawn, 2 ready */
 #ifdef _WIN32
-static volatile LONG hash_key_state = 0;
+static INIT_ONCE hash_key_once = INIT_ONCE_STATIC_INIT;
 
-static int key_state_load(void) {
-  return (int) InterlockedCompareExchange(&hash_key_state, 0, 0);
+static BOOL CALLBACK hash_key_init(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
+  (void) once;
+  (void) arg;
+  (void) ctx;
+  hash_key_random(hash_key);
+  return TRUE;
 }
 
-static int key_state_claim(void) {
-  return InterlockedCompareExchange(&hash_key_state, 1, 0) == 0;
-}
-
-static void key_state_ready(void) {
-  InterlockedExchange(&hash_key_state, 2);
-}
-
-static void key_state_yield(void) {
-  SwitchToThread();
-}
-#else
-static int hash_key_state = 0;
-
-static int key_state_load(void) {
-  return __atomic_load_n(&hash_key_state, __ATOMIC_ACQUIRE);
-}
-
-static int key_state_claim(void) {
-  int expected = 0;
-
-  return __atomic_compare_exchange_n(&hash_key_state, &expected, 1, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-}
-
-static void key_state_ready(void) {
-  __atomic_store_n(&hash_key_state, 2, __ATOMIC_RELEASE);
-}
-
-static void key_state_yield(void) {
-  sched_yield();
-}
-#endif
-
-/* The process key, drawn by the first caller. */
 static const uint64_t *coucal_hash_key(void) {
-  if (key_state_load() != 2) {
-    if (key_state_claim()) {
-      hash_key_random(hash_key);
-      key_state_ready();
-    } else {
-      while (key_state_load() != 2) {
-        key_state_yield();
-      }
-    }
-  }
+  coucal_assert(NULL,
+                InitOnceExecuteOnce(&hash_key_once, hash_key_init, NULL, NULL));
   return hash_key;
 }
+#else
+static pthread_once_t hash_key_once = PTHREAD_ONCE_INIT;
+
+static void hash_key_init(void) {
+  hash_key_random(hash_key);
+}
+
+static const uint64_t *coucal_hash_key(void) {
+  coucal_assert(NULL, pthread_once(&hash_key_once, hash_key_init) == 0);
+  return hash_key;
+}
+#endif
 #endif
 
 coucal_hashkeys coucal_hash_data_keyed(const uint64_t key[2], const void *data_,
