@@ -58,25 +58,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
      filled with 4 entries ; whereas the MD5 variant did only collide
      once ]
 */
-#if (!defined(HTS_INTHASH_USES_MD5) \
-  && !defined(HTS_INTHASH_USES_OPENSSL_MD5) \
-  && !defined(HTS_INTHASH_USES_MURMUR) \
-  && !defined(HTS_INTHASH_USES_FNV1) \
-  )
-/* Temporry: fixing Invalid address alignment issues */
-#if (defined(HAVE_ALIGNED_ACCESS_REQUIRED) \
-  || defined(__sparc__) \
-  || defined(mips) || defined(__mips__) || defined(MIPS) || defined(_MIPS_) \
-  || defined(arm) || defined(__arm__) || defined(ARM) || defined(_ARM_) \
-  )
-#ifndef LIBHTTRACK_EXPORTS
-#define HTS_INTHASH_USES_OPENSSL_MD5 1
-#else
-#define HTS_INTHASH_USES_MD5 1
-#endif
-#else
-#define HTS_INTHASH_USES_MURMUR 1
-#endif
+#if (!defined(HTS_INTHASH_USES_MD5) &&                                         \
+     !defined(HTS_INTHASH_USES_OPENSSL_MD5) &&                                 \
+     !defined(HTS_INTHASH_USES_MURMUR) && !defined(HTS_INTHASH_USES_FNV1) &&   \
+     !defined(HTS_INTHASH_USES_SIPHASH))
+/* keyed with a random key, so keys cannot be chosen to collide */
+#define HTS_INTHASH_USES_SIPHASH 1
 #endif
 
 /* Dispatch includes */
@@ -111,6 +98,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   } while (0)
 #elif (defined(HTS_INTHASH_USES_FNV1))
 /* FNV-1 is computed inline in coucal_hash_data(); no external header needed. */
+#elif (defined(HTS_INTHASH_USES_SIPHASH))
+#ifdef _WIN32
+#include <windows.h>
+/* declared by <stdlib.h> only under _CRT_RAND_S */
+extern int __cdecl rand_s(unsigned int *value);
+#else
+#include <sched.h>
+#include <time.h>
+#endif
 #else
 #error "No hash method defined"
 #endif
@@ -433,10 +429,198 @@ static void coucal_log_stats(coucal hashtable) {
   /* clang-format on */
 }
 
+#define SIP_ROTL(X, B) (((X) << (B)) | ((X) >> (64 - (B))))
+#define SIP_ROUND(V)                                                           \
+  do {                                                                         \
+    V[0] += V[1];                                                              \
+    V[1] = SIP_ROTL(V[1], 13);                                                 \
+    V[1] ^= V[0];                                                              \
+    V[0] = SIP_ROTL(V[0], 32);                                                 \
+    V[2] += V[3];                                                              \
+    V[3] = SIP_ROTL(V[3], 16);                                                 \
+    V[3] ^= V[2];                                                              \
+    V[0] += V[3];                                                              \
+    V[3] = SIP_ROTL(V[3], 21);                                                 \
+    V[3] ^= V[0];                                                              \
+    V[2] += V[1];                                                              \
+    V[1] = SIP_ROTL(V[1], 17);                                                 \
+    V[1] ^= V[2];                                                              \
+    V[2] = SIP_ROTL(V[2], 32);                                                 \
+  } while (0)
+
+static uint64_t sip_load64(const unsigned char *p, size_t n) {
+  uint64_t m = 0;
+  size_t i;
+
+  for (i = 0; i < n; i++) {
+    m |= (uint64_t) p[i] << (8 * i);
+  }
+  return m;
+}
+
+/* SipHash-2-4 of data under key, with a 64-bit (out[1] unset) or 128-bit
+   output. */
+static void siphash24(const uint64_t key[2], const unsigned char *data,
+                      size_t size, int wide, uint64_t out[2]) {
+  uint64_t v[4];
+  const size_t blocks = size / 8;
+  size_t i;
+  uint64_t m;
+  int r;
+
+  v[0] = UINT64_C(0x736f6d6570736575) ^ key[0];
+  v[1] = UINT64_C(0x646f72616e646f6d) ^ key[1];
+  v[2] = UINT64_C(0x6c7967656e657261) ^ key[0];
+  v[3] = UINT64_C(0x7465646279746573) ^ key[1];
+  if (wide) {
+    v[1] ^= 0xee;
+  }
+  for (i = 0; i < blocks; i++) {
+    m = sip_load64(data + 8 * i, 8);
+    v[3] ^= m;
+    SIP_ROUND(v);
+    SIP_ROUND(v);
+    v[0] ^= m;
+  }
+  m = sip_load64(data + 8 * blocks, size % 8) | ((uint64_t) size << 56);
+  v[3] ^= m;
+  SIP_ROUND(v);
+  SIP_ROUND(v);
+  v[0] ^= m;
+  v[2] ^= wide ? 0xee : 0xff;
+  for (r = 0; r < 4; r++) {
+    SIP_ROUND(v);
+  }
+  out[0] = v[0] ^ v[1] ^ v[2] ^ v[3];
+  if (wide) {
+    v[1] ^= 0xdd;
+    for (r = 0; r < 4; r++) {
+      SIP_ROUND(v);
+    }
+    out[1] = v[0] ^ v[1] ^ v[2] ^ v[3];
+  }
+}
+
+#undef SIP_ROUND
+#undef SIP_ROTL
+
+#if (defined(HTS_INTHASH_USES_SIPHASH))
+/* Fill key with 16 bytes from the system's random source. */
+static void hash_key_random(uint64_t key[2]) {
+#ifdef _WIN32
+  unsigned int r[4];
+  size_t i;
+
+  for (i = 0; i < 4; i++) {
+    coucal_assert(NULL, rand_s(&r[i]) == 0);
+  }
+  key[0] = ((uint64_t) r[0] << 32) | r[1];
+  key[1] = ((uint64_t) r[2] << 32) | r[3];
+#else
+  FILE *const fp = fopen("/dev/urandom", "rb");
+  const int got = fp != NULL && fread(key, sizeof(uint64_t), 2, fp) == 2;
+
+  if (fp != NULL) {
+    fclose(fp);
+  }
+  /* weak, but a missing /dev/urandom must not stop the table working */
+  if (!got) {
+    key[0] = (uint64_t) time(NULL) ^ (uint64_t) (uintptr_t) key;
+    key[1] = (uint64_t) clock() ^ (uint64_t) (uintptr_t) &got;
+  }
+#endif
+}
+
+/* One key for the process, so that a custom hash handler and a
+   coucal_fetch_value_hashes() caller hash like the table does. */
+static uint64_t hash_key[2];
+
+/* hash_key_state: 0 unset, 1 being drawn, 2 ready */
+#ifdef _WIN32
+static volatile LONG hash_key_state = 0;
+
+static int key_state_load(void) {
+  return (int) InterlockedCompareExchange(&hash_key_state, 0, 0);
+}
+
+static int key_state_claim(void) {
+  return InterlockedCompareExchange(&hash_key_state, 1, 0) == 0;
+}
+
+static void key_state_ready(void) {
+  InterlockedExchange(&hash_key_state, 2);
+}
+
+static void key_state_yield(void) {
+  SwitchToThread();
+}
+#else
+static int hash_key_state = 0;
+
+static int key_state_load(void) {
+  return __atomic_load_n(&hash_key_state, __ATOMIC_ACQUIRE);
+}
+
+static int key_state_claim(void) {
+  int expected = 0;
+
+  return __atomic_compare_exchange_n(&hash_key_state, &expected, 1, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+static void key_state_ready(void) {
+  __atomic_store_n(&hash_key_state, 2, __ATOMIC_RELEASE);
+}
+
+static void key_state_yield(void) {
+  sched_yield();
+}
+#endif
+
+/* The process key, drawn by the first caller. */
+static const uint64_t *coucal_hash_key(void) {
+  if (key_state_load() != 2) {
+    if (key_state_claim()) {
+      hash_key_random(hash_key);
+      key_state_ready();
+    } else {
+      while (key_state_load() != 2) {
+        key_state_yield();
+      }
+    }
+  }
+  return hash_key;
+}
+#endif
+
+coucal_hashkeys coucal_hash_data_keyed(const uint64_t key[2], const void *data_,
+                                       size_t size) {
+  const unsigned char *const data = (const unsigned char *) data_;
+  coucal_hashkeys hashes;
+  uint64_t out[2];
+
+  siphash24(key, data, size, COUCAL_HASH_SIZE == 64, out);
+#if (COUCAL_HASH_SIZE == 32)
+  hashes.hash1 = (coucal_hashkey) out[0];
+  hashes.hash2 = (coucal_hashkey) (out[0] >> 32);
+#else
+  hashes.hash1 = out[0];
+  hashes.hash2 = out[1];
+#endif
+
+  /* do not keep identical hashes */
+  if (hashes.hash1 == hashes.hash2) {
+    hashes.hash2 = ~hashes.hash2;
+  }
+  return hashes;
+}
+
 /* default hash function when key is a regular C-string */
 coucal_hashkeys coucal_hash_data(const void *data_, size_t size) {
   const unsigned char *const data = (const unsigned char *) data_;
-#if (defined(HTS_INTHASH_USES_MD5) || defined(HTS_INTHASH_USES_OPENSSL_MD5))
+#if (defined(HTS_INTHASH_USES_SIPHASH))
+  return coucal_hash_data_keyed(coucal_hash_key(), data, size);
+#elif (defined(HTS_INTHASH_USES_MD5) || defined(HTS_INTHASH_USES_OPENSSL_MD5))
   /* compute a regular MD5 and extract two 32-bit integers */
   HashMD5Context ctx;
   union {
@@ -479,9 +663,8 @@ coucal_hashkeys coucal_hash_data(const void *data_, size_t size) {
   MurmurHash3_x86_128(data, size, 42, &u.result);
 
 #if (COUCAL_HASH_SIZE == 32)
-  /* mix mix mix */
+  /* not result[1] ^ result[3], which is 0 for any key of 4 bytes or less */
   u.result[0] ^= u.result[2];
-  u.result[1] ^= u.result[3];
 #endif
 
   /* do not keep identical hashes */

@@ -536,8 +536,19 @@ COUCAL_EXTERN coucal_hashkeys coucal_hash_string(const char *value);
 
 /**
  * Compute a hash, given an opaque buffer.
+ * The default backend (SipHash) keys it with a random key drawn once per
+ * process, so values differ between runs and keys cannot be chosen to
+ * collide.
  **/
 COUCAL_EXTERN coucal_hashkeys coucal_hash_data(const void *data, size_t size);
+
+/**
+ * Compute the SipHash-2-4 hash of an opaque buffer under an explicit 128-bit
+ * key, whatever the backend. Values are reproducible across runs.
+ **/
+COUCAL_EXTERN coucal_hashkeys coucal_hash_data_keyed(const uint64_t key[2],
+                                                     const void *data,
+                                                     size_t size);
 
 /**
  * Set default global assertion failure handler.

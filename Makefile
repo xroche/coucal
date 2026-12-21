@@ -21,12 +21,12 @@ CFLAGS  ?= -O3 -g
 
 # --- Hash backend (overridable) ----------------------------------------------
 # Which hash function coucal compiles in, and the hash-key width. The default
-# (MurmurHash, 32-bit) is self-contained; CI overrides these to exercise the
+# (SipHash, 32-bit) is self-contained; CI overrides these to exercise the
 # other backends and the 64-bit key path so a config only the default build
 # touches cannot rot (see .github/workflows/ci.yml).
-#   HASH_BACKEND: MURMUR (default) | FNV1 | OPENSSL_MD5 | MD5
+#   HASH_BACKEND: SIPHASH (default) | MURMUR | FNV1 | OPENSSL_MD5 | MD5
 #   HASH_SIZE:    32 (default) | 64
-HASH_BACKEND ?= MURMUR
+HASH_BACKEND ?= SIPHASH
 HASH_SIZE    ?= 32
 
 # --- Logging verbosity (overridable) -----------------------------------------
@@ -92,6 +92,10 @@ sample: sample.o $(STATICLIB)
 
 check test: tests
 	./tests 100000
+ifeq ($(HASH_BACKEND),SIPHASH)
+	@a=$$(./tests --hash) && b=$$(./tests --hash) && \
+	  if [ "$$a" = "$$b" ]; then echo "hash key not random: $$a"; exit 1; fi
+endif
 
 install: all
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include

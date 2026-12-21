@@ -17,7 +17,7 @@ All rights reserved. BSD 3-Clause (see LICENSE).
  *
  * Build modes:
  *   libFuzzer  (CI):  clang -fsanitize=fuzzer,address,undefined \
- *                       -DHTS_INTHASH_USES_MURMUR -D_REENTRANT \
+ *                       -DHTS_INTHASH_USES_SIPHASH -D_REENTRANT \
  *                       fuzz/coucal_fuzz.c coucal.c -o coucal_fuzz
  *   standalone (any):  cc -DCOUCAL_FUZZ_STANDALONE ... coucal_fuzz.c coucal.c
  *                       -> replays each argv file once; no libFuzzer needed.
