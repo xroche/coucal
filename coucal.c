@@ -550,7 +550,7 @@ static void hash_key_random(uint64_t key[2]) {
 #endif
 }
 
-/* The key is per process, because custom hash handlers hash without the table. */
+/* The key is per process because custom hash handlers have no table. */
 static uint64_t hash_key[2];
 
 #ifdef _WIN32
