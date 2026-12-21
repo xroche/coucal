@@ -115,7 +115,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #error "No hash method defined"
 #endif
 
-/** Size of auxiliary stash. **/
+/** First stash capacity ; a stash half that full grows a table 1/8 full. **/
 #define STASH_SIZE 16
 
 /** Minimum value for lg_size. **/
@@ -158,10 +158,13 @@ struct struct_coucal {
 
   /** Stash area for collisions. **/
   struct {
-    /** Stash items. **/
-    coucal_item items[STASH_SIZE];
+    /** Stash items ; NULL as long as nothing collided. **/
+    coucal_item *items;
 
-    /** Stash size (<= STASH_SIZE), holes excluded. **/
+    /** Allocated items. **/
+    size_t capacity;
+
+    /** Stash size (<= capacity), holes excluded. **/
     size_t size;
 
     /** Slots in use ; a deletion leaves a hole rather than shifting. **/
@@ -916,6 +919,37 @@ static void coucal_del_item(coucal hashtable, coucal_item *pitem) {
 static int coucal_add_item_(coucal hashtable, coucal_item item);
 static void coucal_drain_stash(coucal hashtable);
 
+/* Double the stash: keys sharing both hashes have nowhere else to go. */
+static void coucal_expand_stash(coucal hashtable) {
+  const size_t prev_capacity = hashtable->stash.capacity;
+  const size_t capacity = prev_capacity != 0 ? prev_capacity * 2 : STASH_SIZE;
+  const size_t alloc_size = capacity * sizeof(coucal_item);
+
+  /* the byte count must not wrap, or the block would be too small */
+  coucal_assert(hashtable,
+                prev_capacity <= ((size_t) -1) / (2 * sizeof(coucal_item)));
+  hashtable->stash.items =
+      (coucal_item *) realloc(hashtable->stash.items, alloc_size);
+  if (hashtable->stash.items == NULL) {
+    coucal_crit(hashtable,
+                "** hashtable stash allocation error: could not allocate "
+                "%" UINT_64_FORMAT " bytes",
+                (uint64_t) alloc_size);
+    coucal_assert(hashtable, !"hashtable stash allocation error");
+  }
+  hashtable->stash.capacity = capacity;
+
+  /* past the first block, the keys were likely chosen to collide */
+  if (prev_capacity != 0) {
+    coucal_warning(hashtable,
+                   "stash expanded to %" UINT_64_FORMAT " entries with "
+                   "%" UINT_64_FORMAT " elements used out of "
+                   "%" UINT_64_FORMAT,
+                   (uint64_t) capacity, (uint64_t) hashtable->used,
+                   (uint64_t) POW2(hashtable->lg_size));
+  }
+}
+
 /* Write (add or replace) a value in the hashtable. */
 static int coucal_write_value_(coucal hashtable, coucal_key_const name,
                                coucal_value value) {
@@ -1062,13 +1096,16 @@ static int coucal_add_item_(coucal hashtable, coucal_item item) {
   }
 
   /* emergency stashing for the rare cases of collisions */
-  if (hashtable->stash.size < STASH_SIZE) {
+  {
     size_t i;
     for (i = 0;
          i < hashtable->stash.extent && hashtable->stash.items[i].name != NULL;
          i++)
       ;
     if (i == hashtable->stash.extent) {
+      if (i == hashtable->stash.capacity) {
+        coucal_expand_stash(hashtable);
+      }
       hashtable->stash.extent++;
     }
     hashtable->stash.items[i] = item;
@@ -1081,67 +1118,6 @@ static int coucal_add_item_(coucal hashtable, coucal_item item) {
     coucal_debug(hashtable, "used stash because of collision (%d entries)",
                   (int) hashtable->stash.size);
     return 1; /* added */
-  } else {
-    /* debugging */
-    if (hashtable->custom.print.key != NULL 
-      && hashtable->custom.print.value != NULL) {
-      size_t i;
-      for (i = 0; i < hashtable->stash.extent; i++) {
-        coucal_item *const item = &hashtable->stash.items[i];
-        const size_t pos1 = coucal_hash_to_pos(hashtable, item->hashes.hash1);
-        const size_t pos2 = coucal_hash_to_pos(hashtable, item->hashes.hash2);
-        if (item->name == NULL) {
-          continue;
-        }
-        coucal_crit(hashtable,
-                    "stash[%d]: key='%s' value='%s' pos1=%d pos2=%d"
-                    " hash1=%04" UINT_64_HEX_FORMAT
-                    " hash2=%04" UINT_64_HEX_FORMAT,
-                    (int) i,
-                    hashtable->custom.print.key(hashtable->custom.print.arg,
-                                                item->name),
-                    hashtable->custom.print.value(hashtable->custom.print.arg,
-                                                  item->value),
-                    (int) pos1, (int) pos2, (uint64_t) item->hashes.hash1,
-                    (uint64_t) item->hashes.hash2);
-        if (!coucal_is_free(hashtable, pos1)) {
-          coucal_item *const item = &hashtable->items[pos1];
-          const size_t pos1 = coucal_hash_to_pos(hashtable, item->hashes.hash1);
-          const size_t pos2 = coucal_hash_to_pos(hashtable, item->hashes.hash2);
-          coucal_crit(hashtable, 
-            "\t.. collisionning with key='%s' value='%s' pos1=%d pos2=%d"
-            " hash1=%04"UINT_64_HEX_FORMAT" hash2=%04"UINT_64_HEX_FORMAT,
-            hashtable->custom.print.key(hashtable->custom.print.arg, item->name),
-            hashtable->custom.print.value(hashtable->custom.print.arg, item->value),
-            (int) pos1, (int) pos2,
-            (uint64_t) item->hashes.hash1, (uint64_t) item->hashes.hash2);
-        } else {
-          coucal_crit(hashtable, "\t.. collisionning with a free slot (%d)!", (int) pos1);
-        }
-        if (!coucal_is_free(hashtable, pos2)) {
-          coucal_item *const item = &hashtable->items[pos2];
-          const size_t pos1 = coucal_hash_to_pos(hashtable, item->hashes.hash1);
-          const size_t pos2 = coucal_hash_to_pos(hashtable, item->hashes.hash2);
-          coucal_crit(hashtable, 
-            "\t.. collisionning with key='%s' value='%s' pos1=%d pos2=%d"
-            " hash1=%04"UINT_64_HEX_FORMAT" hash2=%04"UINT_64_HEX_FORMAT,
-            hashtable->custom.print.key(hashtable->custom.print.arg, item->name),
-            hashtable->custom.print.value(hashtable->custom.print.arg, item->value),
-            (int) pos1, (int) pos2,
-            (uint64_t) item->hashes.hash1, (uint64_t) item->hashes.hash2);
-        } else {
-          coucal_crit(hashtable, "\t.. collisionning with a free slot (%d)!", (int) pos2);
-        }
-      }
-    }
-
-    /* we are doomed. hopefully the probability is lower than being killed
-       by a wandering radioactive monkey */
-    coucal_log_stats(hashtable);
-    coucal_assert(hashtable, ! "hashtable internal error: cuckoo/stash collision");
-
-    /* not reachable code */
-    return -1;
   }
 }
 
@@ -1194,9 +1170,12 @@ int coucal_write_value(coucal hashtable, coucal_key_const name,
     /* item was added: increase count */
     hashtable->used++;
 
-    /* table is more than half-full, or stash is more than half-full */
-    if (hashtable->used >= half_size
-      || hashtable->stash.size >= half_stash_size) {
+    /* table half full, or stash half full and table 1/8 full: keys sharing
+       both hashes never leave the stash, and must not double the table at
+       every add */
+    if (hashtable->used >= half_size ||
+        (hashtable->stash.size >= half_stash_size &&
+         hashtable->used >= half_size / 4)) {
       size_t i;
 
       /* size before  */
@@ -1208,16 +1187,6 @@ int coucal_write_value(coucal hashtable, coucal_key_const name,
       const int size_overflow =
           prev_size > ((size_t) -1) / (2 * sizeof(coucal_item));
       const size_t alloc_size = size_overflow ? 0 : prev_alloc_size * 2;
-
-      /* log stash issues */
-      if (hashtable->stash.size >= half_stash_size 
-        && half_size > POW2(16) 
-        && hashtable->used < half_size / 4) {
-          coucal_warning(hashtable, 
-            "stash size still full despite %"UINT_64_FORMAT
-            " elements used out of %"UINT_64_FORMAT,
-            (uint64_t) hashtable->used, (uint64_t) half_size*2);
-      }
 
       /* statistics */
       hashtable->stats.rehash_count++;
@@ -1279,24 +1248,20 @@ int coucal_write_value(coucal hashtable, coucal_key_const name,
         const size_t old_size = hashtable->stash.size;
         size_t i;
 
-        /* backup stash and reset it */
-        coucal_item stash[STASH_SIZE];
-        memcpy(&stash, hashtable->stash.items, sizeof(hashtable->stash.items));
-        /* stale copies above the new extent would alias live entries */
-        memset(hashtable->stash.items, 0, sizeof(hashtable->stash.items));
-        hashtable->stash.extent = 0;
-        hashtable->stash.size = 0;
-
-        /* insert all items */
+        /* re-insert in place: a re-stashed item takes the lowest hole, at or
+           below the slot it left, so the stash ends up packed */
         for (i = 0; i < old_extent; i++) {
-          if (stash[i].name != NULL) {
-            const int ret = coucal_add_item_(hashtable, stash[i]);
-            if (ret == 0) {
+          const coucal_item item = hashtable->stash.items[i];
+          if (item.name != NULL) {
+            memset(&hashtable->stash.items[i], 0, sizeof(item));
+            hashtable->stash.size--;
+            if (coucal_add_item_(hashtable, item) == 0) {
               coucal_assert(hashtable,
                             !"hashtable duplicate key when merging the stash");
             }
           }
         }
+        hashtable->stash.extent = hashtable->stash.size;
 
         /* logging */
         coucal_assert(hashtable, hashtable->stash.size <= old_size);
@@ -1309,7 +1274,6 @@ int coucal_write_value(coucal hashtable, coucal_key_const name,
                         (uint64_t) hashtable->stash.size);
         }
       }
-
     }
   }
 
@@ -1511,6 +1475,8 @@ coucal coucal_new(size_t initial_size) {
     hashtable->lg_size = lg_size;
     hashtable->items = items;
     hashtable->used = 0;
+    hashtable->stash.items = NULL;
+    hashtable->stash.capacity = 0;
     hashtable->stash.extent = 0;
     hashtable->stash.size = 0;
     hashtable->pool.buffer = NULL;
@@ -1620,7 +1586,8 @@ size_t coucal_memory_size(coucal hashtable) {
   const size_t size_struct = sizeof(struct_coucal);
   const size_t hash_size = POW2(hashtable->lg_size)*sizeof(coucal_item);
   const size_t pool_size = hashtable->pool.capacity*sizeof(char);
-  return size_struct + hash_size + pool_size;
+  const size_t stash_size = hashtable->stash.capacity * sizeof(coucal_item);
+  return size_struct + hash_size + pool_size + stash_size;
 }
 
 size_t coucal_hash_size(void) {
@@ -1667,6 +1634,8 @@ void coucal_delete(coucal *phashtable) {
       hashtable->pool.buffer = NULL;
       free(hashtable->items);
       hashtable->items = NULL;
+      free(hashtable->stash.items);
+      hashtable->stash.items = NULL;
       free(hashtable);
       *phashtable = NULL;
     }

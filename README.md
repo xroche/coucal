@@ -10,8 +10,7 @@ coucal
 This is an implementation of the cuckoo hashing algorithm ([paper](https://web.archive.org/web/20180219194838/www.it-c.dk/people/pagh/papers/cuckoo-jour.pdf) by Rasmus Pagh and Flemming Friche Rodler) with a stash area ([paper](https://web.archive.org/web/20160325171418/research.microsoft.com/pubs/73856/stash-full.9-30.pdf) by Adam Kirsch, Michael Mitzenmacher and Udi Wieder), using by default the [`MurmurHash`](https://en.wikipedia.org/wiki/MurmurHash) hash function (by Austin Appleby).
 
 This allows an efficient generic hashtable implementation, with the following features:
-* guaranteed constant time (Θ(1)) lookup
-* guaranteed constant time (Θ(1)) delete or replace
+* constant time (Θ(1)) lookup, delete or replace, except for keys sharing both hashes, which go to a stash scanned linearly
 * average constant time (O(1)) insert
 * one large memory chunk for table (and one for the key pool)
 * simple enumeration
